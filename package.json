@@ -1,6 +1,6 @@
 {
   "name": "deploysync",
-  "version": "0.3.1",
+  "version": "1.0.0",
   "description": "Gestor de múltiples sesiones SSH con comparador y despliegue selectivo por SFTP, en escritorio o como servidor web",
   "main": "./out/main/index.js",
   "bin": {
@@ -12,7 +12,10 @@
     "scripts/install.sh",
     "README.md"
   ],
-  "author": "",
+  "author": {
+    "name": "akahard13",
+    "email": "harnaldosanchez49@gmail.com"
+  },
   "license": "UNLICENSED",
   "private": false,
   "repository": {
@@ -98,6 +101,7 @@
     "linux": {
       "target": [
         "AppImage",
+        "rpm",
         "deb"
       ],
       "category": "Development",

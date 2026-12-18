@@ -7,7 +7,7 @@ Se puede usar de dos formas con el mismo código:
 
 | Modo | Dónde corre | Cómo se abre |
 | --- | --- | --- |
-| **Escritorio** | Windows (instalador NSIS) o Linux (AppImage/deb) | Ventana nativa de Electron |
+| **Escritorio** | Windows (instalador NSIS) o Linux (AppImage/rpm/deb) | Ventana nativa de Electron |
 | **Servidor web** | Linux, macOS, Windows o un contenedor | Navegador en `http://IP-DEL-EQUIPO:PUERTO` |
 
 En ambos modos la sesión SSH y las operaciones SFTP ocurren en el equipo donde corre la app; el navegador
@@ -103,8 +103,20 @@ También acepta `DEPLOYSYNC_VERSION`, `DEPLOYSYNC_PREFIX`, `DEPLOYSYNC_HOST` y `
 ```bash
 npm install
 npm run build
-npm run package:linux    # genera AppImage y .deb en dist/
+npm run package:linux    # genera AppImage, .rpm y .deb en dist/
 ```
+
+En Fedora instala el `.rpm`:
+
+```bash
+sudo dnf install ./dist/DeploySync-*-x86_64.rpm
+```
+
+El AppImage también funciona en Fedora (necesita `fuse-libs` si no lo tienes instalado).
+
+Para construir el `.rpm` localmente en Fedora, instala primero las herramientas que usa
+`electron-builder`: `sudo dnf install rpm-build libxcrypt-compat` (el `fpm` que descarga necesita
+`rpmbuild` y `libcrypt.so.1`). El workflow de release lo compila en Ubuntu sin ese requisito.
 
 También puedes usar el modo servidor web en Linux sin instalar Electron. Para servidores headless es
 la opción recomendada. El escritorio Linux cifra los secretos con **libsecret**; si el sistema no lo
@@ -147,7 +159,7 @@ npm install -g ./deploysync-0.2.2.tgz
 | `npm run test:server` | Solo las pruebas de integración HTTP/WebSocket |
 | `npm run package` | Genera el **instalador NSIS** en `dist/` (necesario para auto-update) |
 | `npm run package:dir` | Genera solo la carpeta portable `dist/win-unpacked` |
-| `npm run package:linux` | Genera AppImage y `.deb` en `dist/` |
+| `npm run package:linux` | Genera AppImage, `.rpm` y `.deb` en `dist/` |
 | `npm run release` | Igual que `package` y además publica el release en GitHub (requiere `GH_TOKEN`) |
 
 ## Modo servidor web
@@ -397,30 +409,47 @@ entonces la app muestra "Actualizaciones no configuradas" y no intenta descargar
 #### Cómo publicar una versión
 
 **Todo sale de `version` en `package.json`**: el nombre de los assets
-(`DeploySync-<version>-setup.exe`), el campo `version` de `latest.yml` **y el tag del release**,
-que electron-builder calcula como `v` + esa versión. Los tags de git **no influyen**: si creas `v0.1.5`
-pero `package.json` sigue en `0.1.4`, se publica el release `v0.1.4` y tu tag queda huérfano.
+(`DeploySync-<version>-setup.exe`, `DeploySync-<version>-x86_64.rpm`, …), el campo `version` de
+`latest.yml` **y el tag del release**, que electron-builder calcula como `v` + esa versión. Los tags
+de git **no influyen**: si creas `v0.2.3` pero `package.json` sigue en `0.2.2`, se publica el release
+`v0.2.2` y tu tag queda huérfano.
 
-```powershell
+```bash
+# 1. Sube la versión en package.json ("version": "0.2.3") y haz merge en main
+# 2. Crea y sube el tag con esa misma versión
+git tag v0.2.3
+git push origin v0.2.3
+```
 
-# 1. Sube la versión en package.json ("version": "0.2.2")
-# 2. Crea y sube el tag ANTES de publicar (ver nota abajo)
-git tag v0.2.2
-git push origin v0.2.2
-# 3. Compila y publica
-$env:GH_TOKEN = "github_pat_..."
+El workflow **Release** (`.github/workflows/release.yml`) se dispara al subir un tag `v*`:
+
+1. Comprueba que el tag coincida con `version` en `package.json`, ejecuta `typecheck` y las pruebas,
+   y crea el release de GitHub.
+2. Compila y publica en paralelo:
+   - **Windows** (`windows-latest`): `DeploySync-<version>-setup.exe`, su `.blockmap` y `latest.yml`.
+   - **Linux** (`ubuntu-latest`): AppImage, `.rpm` (Fedora) y `.deb`, con `latest-linux.yml`.
+
+Ambos trabajos suben sus archivos al **mismo release**. Espera a que acaben los dos y comprueba que
+están todos los assets. Si un trabajo falla, vuelve a lanzarlo desde la pestaña Actions (el release
+ya existe y los archivos se sobrescriben).
+
+Publicar a mano desde una máquina concreta sigue funcionando, pero solo genera los paquetes del
+sistema operativo donde lo ejecutas:
+
+```bash
+export GH_TOKEN=...    # en PowerShell: $env:GH_TOKEN = "..."
 npm run release
 ```
 
-> **El tag debe coincidir con la versión** (`v<version>`). Puedes crearlo y subirlo antes
-> (`git tag v0.1.5 && git push origin v0.1.5`): eso evitaba el error `422 Published releases must have a
-> valid tag` que aparecía antes del parche de `app-builder-lib`. Pero si el tag no coincide con
-> `package.json`, la publicación va al tag derivado de la versión y los dos quedan desincronizados.
+> **El tag debe coincidir con la versión** (`v<version>`). Si no coincide, el workflow de release
+> falla antes de publicar. Si publicas a mano con `npm run release`, la publicación va al tag
+> derivado de `version` y los dos quedan desincronizados.
 >
-> Si un release queda incompleto, **vuelve a ejecutar `npm run release`**: al detectar el release
-> existente (publicado hace menos de 2 horas) vuelve a subir los archivos y sobreescribe los que ya
-> estaban. Verifica siempre que el release tenga **3 assets**: el `.exe`, el `.blockmap` y `latest.yml`.
-> Sin `latest.yml` la app no puede actualizarse.
+> Si un release queda incompleto, **vuelve a ejecutar el workflow** (o `npm run release` en la
+> plataforma que falte): al detectar el release existente vuelve a subir los archivos y sobreescribe
+> los que ya estaban. Verifica siempre que el release tenga todos los assets: en Windows el `.exe`,
+> el `.blockmap` y `latest.yml`; en Linux el AppImage, el `.rpm`, el `.deb` y `latest-linux.yml`. Sin
+> `latest.yml` la app de Windows no puede actualizarse.
 >
 > **Parche local obligatorio (`patches/`).** `app-builder-lib@26.15.3` tiene un bug abierto
 > ([electron-builder#10026](https://github.com/electron-userland/electron-builder/issues/10026)): los
@@ -432,13 +461,14 @@ npm run release
 > elimines ese `postinstall`**. El fix oficial está en la rama 27.x (todavía en alpha), así que al
 > actualizar `electron-builder` revisa si ya lo incluye y, en ese caso, borra el parche.
 
-Esto sube el `.exe` del instalador, el `latest.yml` y el `.blockmap` al release de GitHub. El
-`.blockmap` es lo que permite descargas diferenciales: solo se bajan los bloques que cambiaron.
+Esto sube el instalador y `latest.yml` (Windows) y `latest-linux.yml` (Linux) al release de GitHub.
+El `.blockmap` es lo que permite descargas diferenciales: solo se bajan los bloques que cambiaron.
 
-> El nombre del archivo local ya está fijado como `DeploySync-<versión>-setup.exe`, que es
-> exactamente el que espera `latest.yml`. Si publicas el release **a mano** en vez de con
-> `npm run release`, sube el archivo sin renombrarlo: cualquier cambio de nombre hace que la app reciba
-> un 404 al buscar la actualización.
+> Los nombres locales ya están fijados como `DeploySync-<versión>-setup.exe` (Windows) y
+> `DeploySync-<versión>-x86_64.<ext>` (Linux), que es exactamente lo que esperan `latest.yml` y
+> `latest-linux.yml`. Si publicas el release **a mano** en vez de con el workflow o `npm run release`,
+> sube los archivos sin renombrarlos: cualquier cambio de nombre hace que la app reciba un 404 al
+> buscar la actualización.
 
 #### Cómo se comporta la app
 
